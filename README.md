@@ -15,7 +15,7 @@ Java/Spring Boot(**Maven & Gradle 공통**) 프로젝트의 의존성 또는 **C
 
 ---
 
-## 2. 빌드 산출물 (`/dist`)
+## 2. 빌드 산출물 (`/dist`) 및 요구 환경
 
 루트에서 `./gradlew clean build`를 실행하면 `collectDist` 태스크가 자동으로 실행되어 배포용 JAR 2종을 루트 **`dist/`** 폴더에 모아줍니다.
 
@@ -24,7 +24,13 @@ Java/Spring Boot(**Maven & Gradle 공통**) 프로젝트의 의존성 또는 **C
 | **`dist/sca-analyzer-cli.jar`** | **Maven·Gradle·SBOM 통합 단일 실행형 JAR** (`libs/`에 1개만 복사해 빌드 연동 또는 CLI 단독 실행, `~/.m2` 설치 및 플러그인 불필요) |
 | **`dist/sca-core.jar`** | Java 코드에서 직접 라이브러리로 import해 호출하는 코어 JAR |
 
-- **요구 환경:** Java 17+, Gradle 9.x (빌드 시 `./gradlew` 사용)
+### 요구 환경 (빌드 vs 외부 실행)
+
+| 구분 | 최소 요구 버전 | 비고 |
+| :--- | :--- | :--- |
+| **이 레포에서 JAR 빌드 시** | Java 17+, Gradle 9.x | `./gradlew` 사용 시 Gradle 자동 다운로드 |
+| **외부에서 `sca-analyzer-cli.jar` 실행 시** | **실행 JVM만 Java 17+** | 분석 대상 프로젝트는 **Java 8/11/17/21**, **Gradle 6~9**, **Maven 3.x+** 모두 가능 (Java 8/11 프로젝트 연동법은 5장 하단 참고) |
+| **외부에서 `sca-core.jar` 직접 import 시** | Java 17+ | 호스트 앱 JVM에서 직접 로드 |
 
 ---
 
@@ -169,7 +175,7 @@ java -jar libs/sca-analyzer-cli.jar --sbom build/reports/bom.json --src .
 #### 1) JAR 파일 복사
 `dist/sca-analyzer-cli.jar` → 타 프로젝트 `libs/` 폴더
 
-#### 2) `pom.xml`에 추가 (`exec-maven-plugin`은 Maven Central 표준 플러그인)
+#### 2) `pom.xml`에 추가 (`exec-maven-plugin:3.1.0`은 Maven 3.2.5+ 호환)
 
 ```xml
 <build>
@@ -177,7 +183,7 @@ java -jar libs/sca-analyzer-cli.jar --sbom build/reports/bom.json --src .
     <plugin>
       <groupId>org.codehaus.mojo</groupId>
       <artifactId>exec-maven-plugin</artifactId>
-      <version>3.5.0</version>
+      <version>3.1.0</version>
       <executions>
         <execution>
           <id>sca-check</id>
@@ -261,9 +267,113 @@ tasks.named('build') {
 
 ---
 
+### Java 17 미만(Java 8 / 11) 프로젝트에서 실행하는 방법
+
+`sca-analyzer-cli.jar`는 Java 17 바이트코드로 컴파일되어 있으므로, **분석 대상 프로젝트가 Java 8 또는 Java 11(예: Spring Boot 2.x)** 인 상태에서 그대로 `<executable>java</executable>`를 실행하면 `UnsupportedClassVersionError`가 발생할 수 있습니다.
+
+이 경우 **프로젝트 빌드는 기존 Java 8/11 그대로 유지하면서, SCA CLI 실행 파일만 PC/서버에 설치된 Java 17+ 경로로 지정**하면 정상 동작합니다.
+
+#### 1) 내 PC에 설치된 Java 17 경로 확인
+```bash
+# macOS
+/usr/libexec/java_home -v 17
+# 예: /Users/<user>/Library/Java/JavaVirtualMachines/corretto-17.0.18/Contents/Home
+# -> 실행 파일: <위 경로>/bin/java
+
+# Linux
+update-alternatives --list java   # 또는 which java
+
+# Windows (PowerShell / CMD)
+where java
+# 예: C:\Program Files\Java\jdk-17\bin\java.exe
+```
+
+#### 2) Maven (`pom.xml`) — Java 17 경로 지정
+
+**(A) 개인 로컬에서 바로 지정하는 방법** (`pom.xml`에 내 PC의 JDK 17 경로를 직접 입력 — IntelliJ Maven 버튼/`mvn verify` 그대로 클릭해서 실행 가능)
+```xml
+<configuration>
+  <!-- 1)에서 확인한 본인 PC의 Java 17 실행 파일 경로 직접 입력 -->
+  <executable>/Users/<user>/Library/Java/JavaVirtualMachines/corretto-17.0.18/Contents/Home/bin/java</executable>
+  <!-- Windows 예시: <executable>C:\Program Files\Java\jdk-17\bin\java.exe</executable> -->
+  <arguments>
+    <argument>-jar</argument>
+    <argument>${project.basedir}/libs/sca-analyzer-cli.jar</argument>
+    <argument>--pom</argument>
+    <argument>${project.basedir}/pom.xml</argument>
+    <argument>--out</argument>
+    <argument>${project.build.directory}/sca-reports</argument>
+  </arguments>
+</configuration>
+```
+> 개인 PC 경로가 들어가므로 팀 공용 저장소에 커밋하기 전에는 (B) 프로퍼티 방식을 권장합니다.
+
+**(B) 팀 공용 / CI에서 프로퍼티로 지정하는 방법**
+`pom.xml`에 개인 경로를 하드코딩하지 않고 `${sca.java}` 프로퍼티를 두면 기본은 `java`를 쓰고, Java 8/11 환경에서만 실행 시 경로를 덮어쓸 수 있습니다.
+```xml
+<properties>
+  <sca.java>java</sca.java>
+</properties>
+```
+```xml
+<configuration>
+  <executable>${sca.java}</executable>
+  <arguments>
+    <argument>-jar</argument>
+    <argument>${project.basedir}/libs/sca-analyzer-cli.jar</argument>
+    ...
+  </arguments>
+</configuration>
+```
+```bash
+# 실행 시 Java 17 경로 전달
+./mvnw verify -Dsca.java=/path/to/jdk-17/bin/java
+```
+> **참고 (구버전 Maven 3.6.3 미만 프로젝트):** `exec-maven-plugin`은 반드시 **`3.1.0`**(Maven 3.2.5+ 지원) 또는 **`3.0.0`**(Maven 3.0+ 지원)을 사용하세요. (`3.5.0`은 Maven 3.6.3 이상을 요구합니다.)
+
+#### 3) Gradle (`build.gradle`) — Java 17 경로 지정
+
+**(A) 개인 로컬에서 바로 지정하는 방법**
+```groovy
+tasks.register('scaCheck', Exec) {
+    // 1)에서 확인한 본인 PC의 Java 17 실행 파일 경로 직접 입력
+    commandLine '/Users/<user>/Library/Java/JavaVirtualMachines/corretto-17.0.18/Contents/Home/bin/java',
+            '-jar', "${rootDir}/libs/sca-analyzer-cli.jar",
+            '--gradle', "${projectDir}",
+            '--out', "${layout.buildDirectory.dir('reports/sca').get().asFile}"
+}
+```
+
+**(B) 팀 공용 / CI에서 프로퍼티로 지정하는 방법**
+```groovy
+def scaJava = project.findProperty('scaJava') ?: 'java'
+
+tasks.register('scaCheck', Exec) {
+    commandLine scaJava, '-jar', "${rootDir}/libs/sca-analyzer-cli.jar",
+            '--gradle', "${projectDir}",
+            '--out', "${layout.buildDirectory.dir('reports/sca').get().asFile}"
+}
+```
+```bash
+# 실행 시 Java 17 경로 전달
+./gradlew build -PscaJava=/path/to/jdk-17/bin/java
+```
+
+#### 4) 터미널 단독 실행 (가장 간단한 방법)
+빌드 스크립트를 전혀 수정하지 않고, 프로젝트 루트에서 Java 17로 바로 실행해도 됩니다.
+```bash
+# macOS
+"$(/usr/libexec/java_home -v 17)/bin/java" -jar libs/sca-analyzer-cli.jar
+
+# Linux / Windows
+/path/to/jdk-17/bin/java -jar libs/sca-analyzer-cli.jar
+```
+
+---
+
 ### 방법 4: Java 코드에서 단독 JAR(`sca-core`) 직접 import 호출
 
-`dist/sca-core.jar`를 타 프로젝트의 라이브러리로 추가해 Java 코드에서 직접 호출할 수 있습니다.
+`dist/sca-core.jar`를 타 프로젝트의 라이브러리로 추가해 Java 코드에서 직접 호출할 수 있습니다. (호스트 프로젝트 Java 17+ 필요)
 
 ```java
 import io.sca.core.ScaAnalyzer;
