@@ -1,0 +1,105 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "bom-ref": "pkg:maven/com.mycompany/payment-service@1.0.0",
+      "group": "com.mycompany",
+      "name": "payment-service",
+      "version": "1.0.0",
+      "purl": "pkg:maven/com.mycompany/payment-service@1.0.0"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework.boot/spring-boot-starter-log4j2@2.5.0",
+      "group": "org.springframework.boot",
+      "name": "spring-boot-starter-log4j2",
+      "version": "2.5.0",
+      "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-log4j2@2.5.0"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.apache.logging.log4j/log4j-slf4j-impl@2.14.1",
+      "group": "org.apache.logging.log4j",
+      "name": "log4j-slf4j-impl",
+      "version": "2.14.1",
+      "purl": "pkg:maven/org.apache.logging.log4j/log4j-slf4j-impl@2.14.1"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+      "group": "org.apache.logging.log4j",
+      "name": "log4j-core",
+      "version": "2.14.1",
+      "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.springframework/spring-web@5.3.17",
+      "group": "org.springframework",
+      "name": "spring-web",
+      "version": "5.3.17",
+      "purl": "pkg:maven/org.springframework/spring-web@5.3.17"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.slf4j/slf4j-api@2.0.17",
+      "group": "org.slf4j",
+      "name": "slf4j-api",
+      "version": "2.0.17",
+      "purl": "pkg:maven/org.slf4j/slf4j-api@2.0.17"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/com.mycompany.internal/internal-auth-sdk@1.0.0",
+      "group": "com.mycompany.internal",
+      "name": "internal-auth-sdk",
+      "version": "1.0.0",
+      "purl": "pkg:maven/com.mycompany.internal/internal-auth-sdk@1.0.0"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:maven/com.mycompany/payment-service@1.0.0",
+      "dependsOn": [
+        "pkg:maven/org.springframework.boot/spring-boot-starter-log4j2@2.5.0",
+        "pkg:maven/org.springframework/spring-web@5.3.17",
+        "pkg:maven/org.slf4j/slf4j-api@2.0.17",
+        "pkg:maven/com.mycompany.internal/internal-auth-sdk@1.0.0"
+      ]
+    },
+    {
+      "ref": "pkg:maven/org.springframework.boot/spring-boot-starter-log4j2@2.5.0",
+      "dependsOn": [
+        "pkg:maven/org.apache.logging.log4j/log4j-slf4j-impl@2.14.1"
+      ]
+    },
+    {
+      "ref": "pkg:maven/org.apache.logging.log4j/log4j-slf4j-impl@2.14.1",
+      "dependsOn": [
+        "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"
+      ]
+    },
+    {
+      "ref": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:maven/org.springframework/spring-web@5.3.17",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:maven/org.slf4j/slf4j-api@2.0.17",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:maven/com.mycompany.internal/internal-auth-sdk@1.0.0",
+      "dependsOn": []
+    }
+  ]
+}

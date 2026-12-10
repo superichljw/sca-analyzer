@@ -1,20 +1,163 @@
+import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+
 plugins {
-    id 'java'
+    id 'java-library'
+    id 'com.gradleup.shadow' version '9.6.1'
+    id 'maven-publish'
 }
 
-group = 'org.example'
-version = '1.0-SNAPSHOT'
+group = 'io.sca'
+version = '0.1.0-SNAPSHOT'
 
 repositories {
     mavenCentral()
 }
 
-dependencies {
-    testImplementation platform('org.junit:junit-bom:6.0.0')
-    testImplementation 'org.junit.jupiter:junit-jupiter'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
 }
 
-test {
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
+ext {
+    cyclonedxVersion = '13.5.0'
+    mavenResolverVersion = '1.9.27'
+    mavenCoreVersion = '3.9.16'
+    japicmpVersion = '0.28.0'
+    jacksonVersion = '2.21.9'
+    slf4jVersion = '2.0.17'
+}
+
+configurations {
+    cliRuntime {
+        extendsFrom runtimeClasspath
+    }
+}
+
+dependencies {
+    // Logging facade (kept unshaded in library JAR so consuming applications supply their own binding)
+    api "org.slf4j:slf4j-api:${slf4jVersion}"
+
+    // 1. CycloneDX SBOM parsing & dependency graph extraction
+    implementation "org.cyclonedx:cyclonedx-core-java:${cyclonedxVersion}"
+
+    // 2. Maven Resolver (Aether) for transitive dependency resolution & simulation
+    implementation "org.apache.maven.resolver:maven-resolver-api:${mavenResolverVersion}"
+    implementation "org.apache.maven.resolver:maven-resolver-spi:${mavenResolverVersion}"
+    implementation "org.apache.maven.resolver:maven-resolver-util:${mavenResolverVersion}"
+    implementation "org.apache.maven.resolver:maven-resolver-impl:${mavenResolverVersion}"
+    implementation "org.apache.maven.resolver:maven-resolver-connector-basic:${mavenResolverVersion}"
+    implementation "org.apache.maven.resolver:maven-resolver-transport-file:${mavenResolverVersion}"
+    implementation "org.apache.maven.resolver:maven-resolver-transport-http:${mavenResolverVersion}"
+    implementation "org.apache.maven.resolver:maven-resolver-supplier:${mavenResolverVersion}"
+    implementation "org.apache.maven:maven-resolver-provider:${mavenCoreVersion}"
+
+    // 3. Maven version comparison (ComparableVersion)
+    implementation "org.apache.maven:maven-artifact:${mavenCoreVersion}"
+
+    // 4. Binary compatibility verification (japicmp)
+    implementation "com.github.siom79.japicmp:japicmp:${japicmpVersion}"
+
+    // 5. JSON processing (OSV API communication, local cache, JSON reporting)
+    implementation "com.fasterxml.jackson.core:jackson-databind:${jacksonVersion}"
+    implementation "com.fasterxml.jackson.datatype:jackson-datatype-jsr310:${jacksonVersion}"
+
+    // Standalone executable CLI logging binding (bundled ONLY in cliJar)
+    cliRuntime "org.slf4j:slf4j-simple:${slf4jVersion}"
+
+    // Test dependencies
+    testImplementation platform('org.junit:junit-bom:5.12.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testRuntimeOnly "org.slf4j:slf4j-simple:${slf4jVersion}"
+}
+
+tasks.named('test') {
     useJUnitPlatform()
+    systemProperty 'sca.live.tests', System.getProperty('sca.live.tests', 'false')
+}
+
+def configureRelocations = { ShadowJar task ->
+    task.mergeServiceFiles()
+    task.filesMatching('META-INF/services/**') {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
+
+    def shadedPrefix = 'io.sca.core.shaded'
+    task.relocate 'org.cyclonedx', "${shadedPrefix}.org.cyclonedx"
+    task.relocate 'org.eclipse.aether', "${shadedPrefix}.org.eclipse.aether"
+    task.relocate 'org.apache.maven', "${shadedPrefix}.org.apache.maven"
+    task.relocate 'org.apache.http', "${shadedPrefix}.org.apache.http"
+    task.relocate 'org.apache.commons', "${shadedPrefix}.org.apache.commons"
+    task.relocate 'org.codehaus.plexus', "${shadedPrefix}.org.codehaus.plexus"
+    task.relocate 'japicmp', "${shadedPrefix}.japicmp"
+    task.relocate 'javassist', "${shadedPrefix}.javassist"
+    task.relocate 'com.fasterxml.jackson', "${shadedPrefix}.com.fasterxml.jackson"
+    task.relocate 'com.google.common', "${shadedPrefix}.com.google.common"
+    task.relocate 'com.google.thirdparty', "${shadedPrefix}.com.google.thirdparty"
+    task.relocate 'com.github.packageurl', "${shadedPrefix}.com.github.packageurl"
+
+    task.exclude 'META-INF/*.SF'
+    task.exclude 'META-INF/*.DSA'
+    task.exclude 'META-INF/*.RSA'
+    task.exclude 'META-INF/LICENSE*'
+    task.exclude 'META-INF/NOTICE*'
+}
+
+tasks.named('shadowJar', ShadowJar) {
+    archiveFileName.set('sca-core.jar')
+    configureRelocations(it)
+
+    // Exclude ONLY slf4j-api so host applications supply SLF4J,
+    // while keeping jcl-over-slf4j bundled & relocated for shaded Apache HttpClient.
+    dependencies {
+        exclude(dependency('org.slf4j:slf4j-api:.*'))
+    }
+}
+
+/**
+ * Self-contained executable CLI Fat JAR (includes slf4j-api + slf4j-simple + Main-Class)
+ * for drop-in usage in Maven & Gradle projects (libs/) or standalone CLI runs.
+ */
+def cliJarTask = tasks.register('cliJar', ShadowJar) {
+    archiveFileName.set('sca-analyzer-cli.jar')
+    from sourceSets.main.output
+    configurations = [project.configurations.cliRuntime]
+    configureRelocations(it)
+    manifest {
+        attributes 'Main-Class': 'io.sca.core.cli.ScaCli'
+    }
+}
+
+def collectDist = tasks.register('collectDist', Copy) {
+    group = 'distribution'
+    description = 'Collects standalone distributable JAR artifacts into the root /dist directory.'
+
+    dependsOn tasks.named('shadowJar'), cliJarTask
+
+    from(tasks.named('shadowJar'))
+    from(cliJarTask)
+    into layout.projectDirectory.dir('dist')
+}
+
+tasks.named('assemble') {
+    dependsOn tasks.named('shadowJar'), cliJarTask, collectDist
+}
+
+tasks.named('clean') {
+    delete layout.projectDirectory.dir('dist')
+}
+
+publishing {
+    publications {
+        shadow(MavenPublication) {
+            from components.shadow
+            artifactId = 'sca-core'
+        }
+    }
 }
