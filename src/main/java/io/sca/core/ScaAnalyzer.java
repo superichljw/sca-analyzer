@@ -12,6 +12,7 @@ import io.sca.core.resolver.ArtifactResolver;
 import io.sca.core.resolver.MavenArtifactResolver;
 import io.sca.core.resolver.UpgradeAdvisor;
 import io.sca.core.sbom.CycloneDxSbomParser;
+import io.sca.core.sbom.CycloneDxSbomSerializer;
 import io.sca.core.sbom.GradleProjectExtractor;
 import io.sca.core.sbom.MavenPomExtractor;
 import io.sca.core.sbom.SbomParseResult;
@@ -211,6 +212,8 @@ public final class ScaAnalyzer {
         List<UpgradeRecommendation> recommendations = advisor.recommend(enrichedFindings);
         log.info("Generated {} verified upgrade recommendation(s)", recommendations.size());
 
+        String sbomJson = CycloneDxSbomSerializer.toJson(parsed);
+
         return new ScaReport(
                 analyzedAt,
                 parsed.projectName(),
@@ -219,7 +222,8 @@ public final class ScaAnalyzer {
                 scanResult.scannedComponents(),
                 scanResult.excludedComponents(),
                 enrichedFindings,
-                recommendations
+                recommendations,
+                sbomJson
         );
     }
 

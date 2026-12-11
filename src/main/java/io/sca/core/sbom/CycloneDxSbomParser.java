@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -42,12 +43,13 @@ public final class CycloneDxSbomParser {
         Objects.requireNonNull(inputStream, "inputStream must not be null");
         try {
             byte[] bytes = inputStream.readAllBytes();
+            String rawJson = new String(bytes, StandardCharsets.UTF_8);
             JsonParser parser = new JsonParser();
             Bom bom = parser.parse(bytes);
             if (bom == null) {
                 throw new ScaException("Parsed CycloneDX BOM is empty");
             }
-            return toParseResult(bom);
+            return toParseResult(bom, rawJson);
         } catch (IOException e) {
             throw new ScaException("Failed to read CycloneDX SBOM input stream", e);
         } catch (ParseException e) {
@@ -55,7 +57,7 @@ public final class CycloneDxSbomParser {
         }
     }
 
-    private SbomParseResult toParseResult(Bom bom) {
+    private SbomParseResult toParseResult(Bom bom, String rawJson) {
         DependencyGraph.Builder graphBuilder = DependencyGraph.builder();
         String projectName = null;
         String projectVersion = null;
@@ -103,7 +105,8 @@ public final class CycloneDxSbomParser {
                 projectVersion,
                 rootComponent,
                 List.copyOf(uniqueByGav.values()),
-                graphBuilder.build()
+                graphBuilder.build(),
+                rawJson
         );
     }
 

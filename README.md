@@ -11,7 +11,7 @@ Java/Spring Boot(**Maven & Gradle 공통**) 프로젝트의 의존성 또는 **C
 1. **전이 의존성(Transitive Dependency) 충돌:** 직접 선언하지 않은 하위 라이브러리(`B`)의 버전만 강제로 올리면, 상위 부모 라이브러리(`A`)와 메서드 불일치(`NoSuchMethodError`) 등 런타임 충돌이 발생할 수 있습니다.
 2. **수동 검증 비용:** 개발자가 직접 Maven Central을 뒤져 *"부모 `A`를 몇 버전으로 올려야 안전한 `B`가 따라오는지"*, *"단독 업그레이드 시 바이너리 호환성이 깨지지 않는지"*, *"내 소스 파일 중 어디서 이 라이브러리를 쓰고 있는지"* 확인해야 합니다.
 
-`sca-analyzer`는 이 과정을 **1) 의존성 그래프 / SBOM 추출 및 역추적 → 2) OSV 배치 취약점 조회 & 로컬 캐싱 → 3) 프로젝트 소스 사용 위치(`Used in Source`) 추적 + Maven Resolver 시뮬레이션 + `japicmp` 바이트코드 호환성 검증 → 4) JSON/Markdown/HTML 리포트 생성** 파이프라인으로 자동화합니다.
+`sca-analyzer`는 이 과정을 **1) 의존성 그래프 / SBOM 추출 및 역추적 → 2) OSV 배치 취약점 조회(번들 아티팩트 별칭 확장 포함) & 로컬 캐싱 → 3) 프로젝트 소스 사용 위치(`Used in Source`) 추적 + Maven Resolver 시뮬레이션 + `japicmp` 바이트코드 호환성 검증 → 4) JSON/Markdown/HTML 리포트 및 SBOM 원본(`sbom.json`) 생성** 파이프라인으로 자동화합니다.
 
 ---
 
@@ -52,8 +52,9 @@ flowchart TD
     subgraph Stage2["Stage 2: 취약점 진단 & 캐싱 (io.sca.core.vuln)"]
         D --> E{"excludeGroupIdPrefixes<br/>내부 모듈 필터링"}
         E -- "제외" --> E1["스캔 제외 카운트"]
-        E -- "대상" --> F{"FileVulnerabilityCache<br/>~/.my-sca/cache (TTL 12h)"}
-        F -- "Cache Hit" --> H["VulnerabilityFinding 생성<br/>(CVE/CVSS/고정버전/루트부모)"]
+        E -- "대상" --> E2["BundledArtifactAliases<br/>번들 JAR 원본 모듈 PURL 확장<br/>(tomcat-embed-*, netty-all, jetty-all 등)"]
+        E2 --> F{"FileVulnerabilityCache<br/>~/.my-sca/cache (TTL 12h)"}
+        F -- "Cache Hit" --> H["VulnerabilityFinding 생성<br/>(CVE 중복 제거·CVSS·고정버전·루트부모)"]
         F -- "Cache Miss" --> G["OsvClient<br/>POST /v1/querybatch (500건 청크)<br/>+ GET /v1/vulns/{id} 병렬 보강"]
         G --> F
         G --> H
@@ -73,13 +74,13 @@ flowchart TD
         N -- "검증 비활성 / JAR 없음" --> Q["OVERRIDE_UNVERIFIED"]
     end
 
-    L --> R["ScaReport 생성"]
+    L --> R["ScaReport 생성<br/>(+ CycloneDxSbomSerializer SBOM JSON)"]
     O --> R
     P --> R
     Q --> R
 
-    subgraph Stage4["Stage 4: 리포트 파일 생성 & 빌드 게이트 (io.sca.core.report)"]
-        R --> S["ReportWriters<br/>sca-report.json / sca-report.md / sca-report.html"]
+    subgraph Stage4["Stage 4: 리포트·SBOM 파일 생성 & 빌드 게이트 (io.sca.core.report)"]
+        R --> S["ReportWriters<br/>sca-report.{json,md,html} + sbom.json"]
         S --> T{"failOnSeverity 설정 초과?"}
         T -- "Yes" --> U["빌드 실패 (Exit Code 1)"]
         T -- "No" --> V["빌드 성공"]
@@ -101,14 +102,14 @@ flowchart TD
    - 입력 유형에 따라 아래 3개 추출기 중 하나를 호출해 공통 모델인 `SbomParseResult`(컴포넌트 목록 + `DependencyGraph`)를 생성합니다.
      - **Maven (`analyzePom`):** `io.sca.core.sbom.MavenPomExtractor.extract(pomPath)` — Maven `ModelBuilder`와 Aether `RepositorySystem`으로 `<parent>`·BOM·전이 의존성 트리를 직접 해석
      - **Gradle (`analyzeGradle`):** `io.sca.core.sbom.GradleProjectExtractor.extract(dir, config)` — 임시 `--init-script`로 대상 프로젝트의 `./gradlew`를 호출해 `runtimeClasspath` 의존성 트리를 JSON으로 추출 후 파싱
-     - **SBOM (`analyze`):** `io.sca.core.sbom.CycloneDxSbomParser.parse(stream)` — CycloneDX JSON 파싱
+     - **SBOM (`analyze`):** `io.sca.core.sbom.CycloneDxSbomParser.parse(stream)` — CycloneDX JSON 파싱 (원본 SBOM JSON 보존)
    - 추출된 관계 정보는 `io.sca.core.sbom.DependencyGraph`에 양방향 간선으로 저장되어, 이후 어떤 전이 라이브러리 `B`든 BFS로 직접 의존성 루트 부모 `A`를 역추적할 수 있습니다.
 
 3. **취약점 진단 & 캐싱 — `io.sca.core.vuln.VulnerabilityScanner`**
    - `ScaAnalyzer.analyzeInternal(...)`이 `VulnerabilityScanner.scan(components, dependencyGraph)`을 호출합니다.
-   - `excludeGroupIdPrefixes`에 해당하는 내부 모듈을 제외한 뒤, 각 컴포넌트의 PURL(`pkg:maven/...`)로 `FileVulnerabilityCache` (`~/.my-sca/cache`, TTL 12시간)를 먼저 조회합니다.
-   - 캐시에 없는 컴포넌트만 `OsvClient.queryBatch(...)`로 묶어 Google OSV `/v1/querybatch`(500건 단위) + `/v1/vulns/{id}` 상세 조회를 수행하고 캐시에 저장합니다.
-   - 조회 결과를 `DependencyGraph.classify(...)` / `findRootParents(...)`와 결합해 `VulnerabilityFinding` 목록을 생성합니다.
+   - `excludeGroupIdPrefixes`에 해당하는 내부 모듈을 제외한 뒤, `BundledArtifactAliases`로 번들/리패키징 JAR(`tomcat-embed-core`, `tomcat-embed-websocket`, `tomcat-embed-el`, `netty-all`, `jetty-all`, `activemq-all`, `jaxrs-ri` 등)의 동일 버전 원본 모듈 PURL을 함께 확장합니다. (GHSA/OSV에 원본 모듈에만 등록되고 번들 아티팩트에는 누락된 CVE 미검출 방지)
+   - 각 PURL(`pkg:maven/...`)로 `FileVulnerabilityCache` (`~/.my-sca/cache`, TTL 12시간)를 먼저 조회하고, 캐시에 없는 타겟만 `OsvClient.queryBatch(...)`로 묶어 Google OSV `/v1/querybatch`(500건 단위) + `/v1/vulns/{id}` 상세 조회 후 독립 캐싱합니다.
+   - 확장 조회 결과는 CVE/ID 기준으로 중복 제거하여 원래 컴포넌트에 병합한 뒤, `DependencyGraph.classify(...)` / `findRootParents(...)`와 결합해 `VulnerabilityFinding` 목록을 생성합니다.
 
 4. **프로젝트 소스 사용 위치 탐색 — `io.sca.core.compat.SourceUsageScanner`**
    - `ScaAnalyzer.enrichFindingsWithLibraryUsages(...)`가 취약점이 발견된 각 컴포넌트의 JAR를 `MavenArtifactResolver.resolveJar(...)`로 가져온 뒤 `SourceUsageScanner.findLibraryUsages(jarPath)`를 호출합니다.
@@ -119,11 +120,11 @@ flowchart TD
    - **Priority 1 (`UPGRADE_PARENT`):** 전이 의존성이면 `MavenArtifactResolver.listAvailableVersions(...)`와 `resolveTransitiveDependencies(...)`로 같은 메이저 라인 내 상위 부모(`A`) 버전들을 시뮬레이션하고, `VulnerabilityScanner.checkCandidates(...)`로 OSV 취약점 0건 여부를 재검증합니다.
    - **Priority 2 (`OVERRIDE_*`):** 직접 의존성이거나 부모 업그레이드로 해결 불가 시 `B` 자체의 OSV-clean 후보 버전을 선택한 뒤, `MavenArtifactResolver.resolveJar(...)`로 기존/후보 JAR를 내려받아 `JapicmpCompatibilityChecker.check(...)`로 바이트코드 호환성을 비교합니다.
    - 이어서 `SourceUsageScanner.enrichCompatibilityResult(...)`가 깨진 클래스/메서드(`Breaking Changes`)를 프로젝트 소스가 직접 호출 중인지 탐색해 `breakingApi = true`(`BREAKING` 태그)로 표기합니다(모든 취약점 및 Breaking Change는 임의 제외 없이 보존).
-   - 최종 결과를 `ScaReport` 객체로 반환합니다.
+   - `CycloneDxSbomSerializer.toJson(parsed)`로 원본 SBOM JSON(`--sbom` 입력 시 원문 그대로, `--pom`/`--gradle` 입력 시 표준 CycloneDX 1.5 JSON 직렬화)을 함께 담아 `ScaReport` 객체로 반환합니다.
 
-6. **리포트 생성 및 종료 코드 판정 — `io.sca.core.report.ReportWriters` & `ScaCli`**
-   - `ScaCli`가 `ReportWriters.writeAll(report, outputDir, formats)`를 호출해 `JsonReportGenerator`(`sca-report.json`), `MarkdownReportGenerator`(`sca-report.md`), `HtmlReportGenerator`(`sca-report.html`)로 파일을 출력합니다.
-   - 콘솔에 추천 업그레이드 요약과 `Used in Source` 목록, 리포트 파일 경로를 출력합니다.
+6. **리포트·SBOM 생성 및 종료 코드 판정 — `io.sca.core.report.ReportWriters` & `ScaCli`**
+   - `ScaCli`가 `ReportWriters.writeAll(report, outputDir, formats)`를 호출해 `JsonReportGenerator`(`sca-report.json`), `MarkdownReportGenerator`(`sca-report.md`), `HtmlReportGenerator`(`sca-report.html`), `SbomReportGenerator`(`sbom.json`)로 4종 파일을 출력합니다.
+   - 콘솔에 추천 업그레이드 요약과 `Used in Source` 목록, 리포트/SBOM 파일 경로를 출력합니다.
    - 마지막으로 `--fail-on <severity>` 기준 이상 취약점이 있으면 종료 코드 `1`(빌드 실패), 없으면 `0`(성공)으로 종료합니다.
 
 ---
@@ -214,7 +215,7 @@ java -jar libs/sca-analyzer-cli.jar --sbom build/reports/bom.json --src .
 #### 3) 실행
 ```bash
 mvn verify
-# 리포트 생성 경로: target/sca-reports/sca-report.{html,json,md}
+# 리포트 및 SBOM 생성 경로: target/sca-reports/{sca-report.html,sca-report.json,sca-report.md,sbom.json}
 ```
 
 ---
@@ -262,7 +263,7 @@ tasks.named('build') {
 ```bash
 ./gradlew build
 # 또는 단독 실행: ./gradlew scaCheck
-# 리포트 생성 경로: build/reports/sca/sca-report.{html,json,md}
+# 리포트 및 SBOM 생성 경로: build/reports/sca/{sca-report.html,sca-report.json,sca-report.md,sbom.json}
 ```
 
 ---
@@ -399,7 +400,7 @@ ScaReport report = analyzer.analyzePom(Path.of("pom.xml"));
 ReportWriters.writeAll(
         report,
         Path.of("build/reports/sca"),
-        List.of(ReportFormat.JSON, ReportFormat.MARKDOWN, ReportFormat.HTML)
+        List.of(ReportFormat.JSON, ReportFormat.MARKDOWN, ReportFormat.HTML, ReportFormat.SBOM)
 );
 ```
 
@@ -414,8 +415,8 @@ ReportWriters.writeAll(
 | `--gradle-config <name>` | `runtimeClasspath` | Gradle 분석 대상 configuration (`compileClasspath` 자동 폴백) |
 | `--sbom <path>` | 자동 감지 | CycloneDX JSON SBOM 파일 직접 분석 |
 | `--src <dir>` | 자동 감지 | 취약 라이브러리 및 Breaking API 사용 위치를 찾을 프로젝트 소스 루트 |
-| `--out <dir>` | `target/sca-reports` / `build/reports/sca` / `sca-reports` | 리포트 생성 디렉토리 |
-| `--formats <csv>` | `json,markdown,html` | 생성할 리포트 형식 |
+| `--out <dir>` | `target/sca-reports` / `build/reports/sca` / `sca-reports` | 리포트 및 SBOM(`sbom.json`) 생성 디렉토리 |
+| `--formats <csv>` | `json,markdown,html,sbom` | 생성할 출력 형식 (`sbom`은 CycloneDX 1.5 JSON `sbom.json` 출력) |
 | `--exclude <csv>` | 없음 | OSV 외부 조회에서 제외할 내부 groupId 접두사 |
 | `--repo <url>` | Maven Central 기본 포함 | 추가 원격 Maven 저장소 URL (반복 가능) |
 | `--fail-on <severity>` | 미설정 | 지정 심각도(`CRITICAL`/`HIGH`/`MEDIUM`/`LOW`) 이상 발견 시 종료 코드 1 |
@@ -430,7 +431,7 @@ ReportWriters.writeAll(
 
 ## 7. 리포트 결과 해석 가이드
 
-생성된 `sca-report.html` / `sca-report.md` / `sca-report.json`의 각 항목(`Strategy`, `Binary Compat`, `Used in Source`, `Severity`, `Breaking Changes` 등) 해석과 실무 조치 순서는 **[REPORT_GUIDE.md](REPORT_GUIDE.md)**에 상세히 정리되어 있습니다.
+생성된 `sca-report.html` / `sca-report.md` / `sca-report.json` / `sbom.json`의 각 항목(`Strategy`, `Binary Compat`, `Used in Source`, `Severity`, `Breaking Changes` 등) 해석과 실무 조치 순서는 **[REPORT_GUIDE.md](REPORT_GUIDE.md)**에 상세히 정리되어 있습니다.
 
 ---
 

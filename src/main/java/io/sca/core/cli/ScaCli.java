@@ -186,7 +186,7 @@ public final class ScaCli {
             }
 
             List<ReportFormat> targetFormats = formats.isEmpty()
-                    ? List.of(ReportFormat.JSON, ReportFormat.MARKDOWN, ReportFormat.HTML)
+                    ? List.of(ReportFormat.JSON, ReportFormat.MARKDOWN, ReportFormat.HTML, ReportFormat.SBOM)
                     : formats.stream().map(ReportFormat::fromString).distinct().toList();
 
             Map<ReportFormat, Path> written = ReportWriters.writeAll(report, outputDir, targetFormats);
@@ -268,7 +268,7 @@ public final class ScaCli {
 
                 Output & behavior options:
                   --out <dir>             Output directory for reports (default: target/sca-reports, build/reports/sca, or sca-reports)
-                  --formats <csv>         Comma-separated formats: json,markdown,html (default: all)
+                  --formats <csv>         Comma-separated formats: json,markdown,html,sbom (default: all)
                   --exclude <csv>         Comma-separated internal groupId prefixes to exclude
                   --repo <url>            Additional remote Maven repository URL (repeatable)
                   --fail-on <severity>    Exit with code 1 if severity >= CRITICAL|HIGH|MEDIUM|LOW

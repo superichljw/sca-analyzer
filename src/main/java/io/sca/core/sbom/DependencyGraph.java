@@ -63,6 +63,20 @@ public final class DependencyGraph {
         return !forwardEdges.isEmpty();
     }
 
+    /**
+     * Returns an unmodifiable view of all directed dependency edges ({@code parentRef -> childRefs}).
+     */
+    public Map<String, Set<String>> forwardEdges() {
+        return forwardEdges;
+    }
+
+    /**
+     * Returns an unmodifiable view of registered component coordinates keyed by BOM ref.
+     */
+    public Map<String, ComponentCoordinate> componentsByRef() {
+        return componentsByRef;
+    }
+
     public List<ComponentCoordinate> directDependencies() {
         List<ComponentCoordinate> result = new ArrayList<>();
         for (String ref : directDependencyRefs) {

@@ -8,7 +8,8 @@ import java.util.Locale;
 public enum ReportFormat {
     JSON("sca-report.json"),
     MARKDOWN("sca-report.md"),
-    HTML("sca-report.html");
+    HTML("sca-report.html"),
+    SBOM("sbom.json");
 
     private final String defaultFileName;
 
@@ -28,6 +29,7 @@ public enum ReportFormat {
             case "json" -> JSON;
             case "md", "markdown" -> MARKDOWN;
             case "html", "htm" -> HTML;
+            case "sbom", "bom", "cyclonedx" -> SBOM;
             default -> throw new IllegalArgumentException("Unsupported report format: " + value);
         };
     }

@@ -20,6 +20,7 @@ public final class ReportWriters {
         GENERATORS.put(ReportFormat.JSON, new JsonReportGenerator());
         GENERATORS.put(ReportFormat.MARKDOWN, new MarkdownReportGenerator());
         GENERATORS.put(ReportFormat.HTML, new HtmlReportGenerator());
+        GENERATORS.put(ReportFormat.SBOM, new SbomReportGenerator());
     }
 
     private ReportWriters() {
